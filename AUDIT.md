@@ -44,12 +44,11 @@ separate `defense.js` module and moved into `index.js`. This avoids the reported
 runtime `import_defense.updateDefenseInput isn't a function` binding failure
 while keeping the guard/parry behavior in the global callback entrypoint.
 
-Animation schemas now omit stationary body nodes and redundant consecutive
-poses. If `api.animateEntity` still rejects a full clip with an argument-size
-error, the cosmetic animation retries with a torso + lead-limb clip containing
-only the start, strongest pose, and recovery; a second animation failure is
-contained so it cannot abort click/combat handling. Regular M1 swings also skip
-velocity and ground queries unless the fourth-hit aerial decision needs them.
+Animation schemas now use only the torso and lead-limb timelines with start,
+strongest-pose, and recovery keyframes on every call, rather than sending a large
+full-body object and relying on a runtime exception to reach fallback. Remaining
+cosmetic animation failures are contained. Regular M1 swings also skip velocity
+and ground queries unless the fourth-hit aerial decision needs them.
 
 ## API and behavior boundaries
 

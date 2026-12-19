@@ -34,9 +34,9 @@ and [client options](https://github.com/Bloxdy/code-api/blob/main/CLIENT_OPTIONS
   `onPlayerAltAction`.
 - `api.animateEntity` receives a full animation schema, initial time fraction,
   and speed. `animations.js` maps the explicit millisecond/radian poses into
-  the official node timeline schema. If a six-node clip exceeds the runtime's
-  argument budget, it retries a compact torso/lead-limb version and suppresses
-  the cosmetic failure so the click/combo still completes.
+  the official node timeline schema. To stay below QuickJS's host-argument
+  ceiling, it sends only the torso and lead limb with start, peak, and recovery
+  frames; cosmetic animation failures cannot abort a click/combo.
 
 Crouch guards within a 180-degree frontal arc; the first 220 ms after crouch
 begins is the parry window. Jump cancels a ragdoll after the 200 ms post-M1

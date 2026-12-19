@@ -25,8 +25,6 @@ const PARTS = [
  * milliseconds and radians, then converted to the official timeFraction and
  * rotation.point node-timeline format here.
  */
-let useCompactAnimations = false;
-
 function createNodeTimeline(partName, durationMs, frames, frameIndexes) {
   const timeline = [];
   let lastRotation = null;
@@ -52,24 +50,6 @@ function createNodeTimeline(partName, durationMs, frames, frameIndexes) {
     lastPosition = position || null;
   }
   return { timeline: timeline };
-}
-
-function getMovingParts(frames) {
-  const active = [];
-  for (let partIndex = 0; partIndex < PARTS.length; partIndex++) {
-    const partName = PARTS[partIndex];
-    let moves = false;
-    for (let frameIndex = 0; frameIndex < frames.length; frameIndex++) {
-      const rotation = frames[frameIndex][partName];
-      const position = frames[frameIndex].positions && frames[frameIndex].positions[partName];
-      if ((rotation && (rotation[0] !== 0 || rotation[1] !== 0 || rotation[2] !== 0)) || position) {
-        moves = true;
-        break;
-      }
-    }
-    if (moves) active.push(partName);
-  }
-  return active.length ? active : ["TorsoNode"];
 }
 
 function buildSchema(durationMs, frames, partNames, frameIndexes) {
@@ -119,22 +99,14 @@ function peakFrameIndex(frames, partNames) {
 }
 
 function playPoseFrames(entityId, durationMs, frames) {
-  const frameIndexes = [];
-  for (let i = 0; i < frames.length; i++) frameIndexes.push(i);
-  const partNames = useCompactAnimations ? compactParts(frames) : getMovingParts(frames);
+  // Keep every call small from the outset. Trying a full-body schema first can
+  // trip QuickJS's host-argument ceiling before the cosmetic fallback runs.
+  const partNames = compactParts(frames);
+  const frameIndexes = [0, peakFrameIndex(frames, partNames), frames.length - 1];
   try {
     api.animateEntity(entityId, buildSchema(durationMs, frames, partNames, frameIndexes), 0, 1);
   } catch (_error) {
-    // Large six-node clips can exceed World Code's animation argument budget.
-    // Switch once to a compact torso + lead-limb version to keep combat live.
-    useCompactAnimations = true;
-    const compactPartNames = compactParts(frames);
-    const compactIndexes = [0, peakFrameIndex(frames, compactPartNames), frames.length - 1];
-    try {
-      api.animateEntity(entityId, buildSchema(durationMs, frames, compactPartNames, compactIndexes), 0, 1);
-    } catch (_fallbackError) {
-      // Animation is cosmetic; never let a client payload failure cancel a hit.
-    }
+    // Animation is cosmetic; never let a client payload failure cancel a hit.
   }
 }
 
