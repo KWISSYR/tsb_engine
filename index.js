@@ -10,62 +10,47 @@ import {
   M1_LUNGE_FORCE,
   DASH_HOTBAR_SLOT_INDEX,
   DASH_ITEM_NAME,
-  DASH_COOLDOWN_MS,
   DASH_CROUCH_TAP_WINDOW_MS,
   DASH_MIN_HORIZONTAL_SPEED,
   DASH_SPEED_SPIKE,
 } from "./config.js";
-import {
-  playM1Combo,
-  playDownslam,
-  playUppercut,
-  playFrontDash,
-} from "./animations.js";
+import { playM1Combo, playDownslam, playUppercut } from "./animations.js";
 import {
   applyAttackerLunge,
   applyHitPhysics,
-  clearPlayerPhysicsState,
   notePlayerAirborne,
   notePlayerGroundContact,
   tickPhysics,
+  tryEvasive,
 } from "./physics.js";
+import {
+  getCombatState,
+  markJumpInput,
+  removeCombatState,
+} from "./combat-state.js";
+import { resolveDefense, updateDefenseInput } from "./defense.js";
+import { tryDirectionalDash, updateDashMotion } from "./dash.js";
+import { tickEnvironment } from "./environment.js";
 
-const combatState = Object.create(null);
 
-function getState(playerId) {
-  let state = combatState[playerId];
-  if (!state) {
-    state = combatState[playerId] = {
-      comboCount: 1,
-      lastHitTime: 0,
-      lastSwingTime: 0,
-      lastPrimaryClickAt: 0,
-      attackLockoutUntil: 0,
-      dashCooldownUntil: 0,
-      jumpQueuedUntil: 0,
-      crouching: false,
-      lastCrouchTapAt: 0,
-      lastHorizontalSpeed: 0,
-      activeAttack: null,
-    };
-  }
-  return state;
+function gameNow() {
+  return api.now();
 }
 
-function playerIdList() {
+function getPlayerIds() {
   return api.getPlayerIds();
 }
 
 function isPlayerId(entityId) {
   if (!entityId) return false;
-  const ids = playerIdList();
+  const ids = getPlayerIds();
   for (let i = 0; i < ids.length; i++) {
     if (ids[i] === entityId) return true;
   }
   return false;
 }
 
-function getVelocity(playerId) {
+function readVelocity(playerId) {
   try {
     const velocity = api.getVelocity(playerId);
     return velocity && velocity.length >= 3 ? velocity : [0, 0, 0];
@@ -74,19 +59,17 @@ function getVelocity(playerId) {
   }
 }
 
-function isGroundedIfSupported(playerId) {
-  // Guard the requested helper because it is not listed in all official API
-  // reference revisions. Falling velocity remains the fallback signal.
-  if (typeof api.isOnGround !== "function") return false;
+function isGrounded(playerId) {
   try {
-    return !!api.isOnGround(playerId);
+    const supportBlocks = api.getBlockCoordinatesPlayerStandingOn(playerId);
+    return !!supportBlocks && supportBlocks.length > 0;
   } catch (_error) {
     return false;
   }
 }
 
 function recordAttack(state, moveType, step, now, targetId) {
-  state.lastSwingTime = now;
+  state.lastAttackAt = now;
   state.lastHitTime = now;
   state.activeAttack = {
     moveType: moveType,
@@ -97,37 +80,32 @@ function recordAttack(state, moveType, step, now, targetId) {
   };
 }
 
-/**
- * The single attack pipeline. Clicks start the move immediately, including
- * whiffs; hit callbacks later attach the victim to this swing without replaying
- * the animation or advancing the combo a second time.
- */
+/** A single input pipeline handles whiffs and later associates real hit callbacks. */
 export function triggerAttack(attackerId, targetId = null) {
   if (!attackerId) return false;
-  const now = Date.now();
-  const state = getState(attackerId);
-
+  const now = gameNow();
+  const state = getCombatState(attackerId);
   if (now < state.attackLockoutUntil) return false;
-  if (now - state.lastSwingTime < MIN_SWING_INTERVAL_MS) return false;
-  if (state.lastHitTime && now - state.lastHitTime > COMBO_RESET_MS) {
-    state.comboCount = 1;
-  }
+  if (state.lastAttackAt && now - state.lastAttackAt < MIN_SWING_INTERVAL_MS) return false;
+  if (state.lastHitTime && now - state.lastHitTime > COMBO_RESET_MS) state.comboCount = 1;
 
-  const velocity = getVelocity(attackerId);
-  const verticalVelocity = velocity[1];
-  const grounded = isGroundedIfSupported(attackerId);
+  const step = state.comboCount;
+  const velocity = readVelocity(attackerId);
+  const grounded = isGrounded(attackerId);
+  const jumpBuffered = now <= state.jumpHeldUntil;
+  const falling = velocity[1] < FALLING_Y_VELOCITY_THRESHOLD;
+  const rising = velocity[1] > RISING_Y_VELOCITY_THRESHOLD;
   let moveType;
-  let step = state.comboCount;
 
-  if (!grounded && verticalVelocity < FALLING_Y_VELOCITY_THRESHOLD) {
+  // The TSB-style ender variants are tied to the fourth M1: jump+falling makes
+  // a downslam, while jump-buffer/rising makes a mini uppercut. Both lock out
+  // attacks even on a whiff.
+  if (step === 4 && jumpBuffered && !grounded && falling) {
     moveType = "downslam";
     playDownslam(attackerId);
     state.comboCount = 1;
     state.attackLockoutUntil = now + ATTACK_ENDLAG_MS;
-  } else if (
-    verticalVelocity > RISING_Y_VELOCITY_THRESHOLD ||
-    (step === 4 && now <= state.jumpQueuedUntil)
-  ) {
+  } else if (step === 4 && (rising || jumpBuffered)) {
     moveType = "uppercut";
     playUppercut(attackerId);
     state.comboCount = 1;
@@ -144,25 +122,38 @@ export function triggerAttack(attackerId, targetId = null) {
   return true;
 }
 
-function resolveHit(attackerId, targetId, now) {
-  if (!isPlayerId(targetId) || attackerId === targetId) return false;
-  const state = getState(attackerId);
-  let attack = state.activeAttack;
-
-  // Damage callbacks are a fallback for runtimes where a click callback was
-  // absent or arrived late. The 350 ms swing gate prevents duplicate triggers.
-  if (!attack || now - attack.startedAt > HIT_ASSOCIATION_WINDOW_MS) {
-    triggerAttack(attackerId, targetId);
-    attack = state.activeAttack;
+function findActiveAttack(attackerId, now) {
+  const state = getCombatState(attackerId);
+  const attack = state.activeAttack;
+  if (attack && now >= attack.startedAt && now - attack.startedAt <= HIT_ASSOCIATION_WINDOW_MS) {
+    return attack;
   }
-  if (!attack || now - attack.startedAt > HIT_ASSOCIATION_WINDOW_MS) return false;
+  triggerAttack(attackerId, null);
+  const fallback = state.activeAttack;
+  if (fallback && now >= fallback.startedAt && now - fallback.startedAt <= HIT_ASSOCIATION_WINDOW_MS) {
+    return fallback;
+  }
+  return null;
+}
+
+function resolveHit(attackerId, targetId, now) {
+  if (!isPlayerId(targetId) || attackerId === targetId) return undefined;
+  const attack = findActiveAttack(attackerId, now);
+  if (!attack) return undefined;
 
   for (let i = 0; i < attack.resolvedTargets.length; i++) {
-    if (attack.resolvedTargets[i] === targetId) return false;
+    if (attack.resolvedTargets[i] === targetId) return undefined;
   }
+
+  const defenseResult = resolveDefense(attackerId, targetId, attack.moveType, now);
+  if (defenseResult) {
+    attack.resolvedTargets.push(targetId);
+    return "preventDamage";
+  }
+
   attack.resolvedTargets.push(targetId);
   applyHitPhysics(attackerId, targetId, attack.moveType, now);
-  return true;
+  return undefined;
 }
 
 function hasDashToken(playerId) {
@@ -175,61 +166,43 @@ function hasDashToken(playerId) {
   }
 }
 
-function triggerDash(playerId) {
-  const now = Date.now();
-  const state = getState(playerId);
-  if (now < state.dashCooldownUntil) return false;
-
-  state.dashCooldownUntil = now + DASH_COOLDOWN_MS;
-  // Q-dash is the explicit cancel option for a finisher/aerial end-lag.
-  state.attackLockoutUntil = Math.min(state.attackLockoutUntil, now);
-  playFrontDash(playerId);
-  applyAttackerLunge(playerId, 1.35);
-  return true;
-}
-
-/* Tick-driven effects plus crouch-tap and sprint-speed-spike dash detection. */
+/* 20 Hz update: status deadlines, regeneration, defense input, and dash momentum. */
 tick = function tick(_ms) {
-  const now = Date.now();
-  const ids = playerIdList();
+  const now = gameNow();
+  const ids = getPlayerIds();
   tickPhysics(now, ids);
+  tickEnvironment(now);
 
   for (let i = 0; i < ids.length; i++) {
     const playerId = ids[i];
-    const state = getState(playerId);
-    let crouching = false;
-    try {
-      crouching = !!api.isPlayerCrouching(playerId);
-    } catch (_error) {
-      crouching = false;
-    }
+    const state = getCombatState(playerId);
+    const wasCrouching = state.wasCrouching;
+    updateDefenseInput(playerId, now);
 
-    if (crouching && !state.crouching) {
+    if (state.wasCrouching && !wasCrouching) {
       if (state.lastCrouchTapAt && now - state.lastCrouchTapAt <= DASH_CROUCH_TAP_WINDOW_MS) {
-        triggerDash(playerId);
+        tryDirectionalDash(playerId, null, now);
         state.lastCrouchTapAt = 0;
       } else {
         state.lastCrouchTapAt = now;
       }
     }
-    state.crouching = crouching;
 
-    const velocity = getVelocity(playerId);
-    const horizontalSpeed = Math.sqrt(
-      velocity[0] * velocity[0] + velocity[2] * velocity[2],
-    );
-    const speedSpike = horizontalSpeed - state.lastHorizontalSpeed;
+    updateDashMotion(playerId, state, now);
+    const velocity = readVelocity(playerId);
+    const horizontalSpeed = Math.sqrt(velocity[0] * velocity[0] + velocity[2] * velocity[2]);
+    const horizontalSpeedSpike = horizontalSpeed - state.lastHorizontalSpeed;
     if (
       horizontalSpeed >= DASH_MIN_HORIZONTAL_SPEED &&
-      speedSpike >= DASH_SPEED_SPIKE
+      horizontalSpeedSpike >= DASH_SPEED_SPIKE
     ) {
-      triggerDash(playerId);
+      tryDirectionalDash(playerId, null, now);
     }
     state.lastHorizontalSpeed = horizontalSpeed;
   }
 };
 
-/* Official primary-click event is the whiff-safe M1 input. */
+/* Verified primary-click callback: starts a swing even when no player is hit. */
 onPlayerClick = function onPlayerClick(
   playerId,
   wasAltClick,
@@ -240,19 +213,16 @@ onPlayerClick = function onPlayerClick(
   targetEId,
 ) {
   if (wasAltClick === true) return;
-  const now = Date.now();
-  const state = getState(playerId);
-  if (now - state.lastPrimaryClickAt < ATTACK_INPUT_DEBOUNCE_MS) return;
+  const now = gameNow();
+  const state = getCombatState(playerId);
+  if (state.lastPrimaryClickAt && now - state.lastPrimaryClickAt < ATTACK_INPUT_DEBOUNCE_MS) return;
   state.lastPrimaryClickAt = now;
-
   const targetId = isPlayerId(targetEId) ? targetEId : null;
-  // Avoid turning block mining into a combat swing unless a player was the
-  // actual clicked entity. "Air" covers empty-space whiffs.
   if (blockName && blockName !== "Air" && targetId === null) return;
   triggerAttack(playerId, targetId);
 };
 
-/* Secondary official hit callback; shared min-swing debounce avoids replay. */
+/* Hit-only fallback; the same min-swing gate prevents click+hit double advance. */
 onPlayerAttack = function onPlayerAttack(playerId) {
   triggerAttack(playerId, null);
 };
@@ -266,13 +236,21 @@ onPlayerDamagingOtherPlayer = function onPlayerDamagingOtherPlayer(
   _damagerDbId,
   _damageInfo,
 ) {
-  // Environmental/spike damage may report the victim as attacker when the
-  // original attacker has already left; never turn that into self-hit physics.
   if (!attackingPlayer || attackingPlayer === damagedPlayer) return;
-  resolveHit(attackingPlayer, damagedPlayer, Date.now());
+  const now = gameNow();
+  const attackerState = getCombatState(attackingPlayer);
+  if (
+    attackerState.suppressedDamageTarget === damagedPlayer &&
+    now <= attackerState.suppressedDamageUntil
+  ) {
+    attackerState.suppressedDamageTarget = null;
+    attackerState.suppressedDamageUntil = 0;
+    return;
+  }
+  return resolveHit(attackingPlayer, damagedPlayer, now);
 };
 
-/* Default Q is Bloxd's drop-item key: consume the configured Dash token. */
+/* Q is the default drop-item key in Bloxd. Consume the configured slot-9 dash token. */
 onPlayerDropItem = function onPlayerDropItem(
   playerId,
   _x,
@@ -283,27 +261,35 @@ onPlayerDropItem = function onPlayerDropItem(
   fromIdx,
 ) {
   if (fromIdx === DASH_HOTBAR_SLOT_INDEX && itemName === DASH_ITEM_NAME) {
-    triggerDash(playerId);
+    tryDirectionalDash(playerId, null, gameNow());
     return "preventDrop";
   }
 };
 
-/* Also accept the official interact/alt-action input while the token is held. */
+/* Right-click/interact alternative for the same dedicated token. */
 onPlayerAltAction = function onPlayerAltAction(playerId) {
-  if (hasDashToken(playerId)) triggerDash(playerId);
+  if (hasDashToken(playerId)) tryDirectionalDash(playerId, null, gameNow());
 };
 
 onPlayerJump = function onPlayerJump(playerId) {
-  const state = getState(playerId);
-  state.jumpQueuedUntil = Date.now() + JUMP_UPPERCUT_WINDOW_MS;
+  const now = gameNow();
+  getCombatState(playerId);
+  if (tryEvasive(playerId, now)) {
+    notePlayerAirborne(playerId);
+    return;
+  }
+  markJumpInput(playerId, now);
   notePlayerAirborne(playerId);
 };
 
 onBlockStand = function onBlockStand(playerId) {
-  notePlayerGroundContact(playerId);
+  notePlayerGroundContact(playerId, gameNow());
+};
+
+onPlayerJoin = function onPlayerJoin(playerId) {
+  getCombatState(playerId);
 };
 
 onPlayerLeave = function onPlayerLeave(playerId) {
-  delete combatState[playerId];
-  clearPlayerPhysicsState(playerId);
+  removeCombatState(playerId);
 };

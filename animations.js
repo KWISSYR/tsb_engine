@@ -8,6 +8,7 @@ import {
   FRONT_DASH_ANIMATION_MS,
   CRATERED_VICTIM_ANIMATION_MS,
   UPPERCUT_VICTIM_ANIMATION_MS,
+  RAGDOLL_VICTIM_ANIMATION_MS,
 } from "./config.js";
 
 const PARTS = [
@@ -18,8 +19,6 @@ const PARTS = [
   "LegRightMesh",
   "LegLeftMesh",
 ];
-const ZERO = [0, 0, 0];
-
 /*
  * Bloxd's documented signature is api.animateEntity(entityId, animationSchema,
  * initialTimeFraction, animationSpeed). Every authored frame below is in
@@ -138,5 +137,14 @@ export function playUppercutVictim(playerId) {
     { time: 100, TorsoNode: [0.55, 0.2, 0.3], HeadMesh: [-0.4, 0, 0], ArmRightMesh: [-1.7, 0, 0.4], ArmLeftMesh: [1.2, 0, -0.5], LegRightMesh: [1.4, 0, 0.3], LegLeftMesh: [-1.1, 0, -0.3] },
     { time: 350, TorsoNode: [1.1, 0.6, 0.8], HeadMesh: [-0.75, 0.2, 0.2], ArmRightMesh: [-2.3, 0.2, 0.7], ArmLeftMesh: [1.7, -0.1, -0.8], LegRightMesh: [1.9, 0, 0.5], LegLeftMesh: [-1.6, 0, -0.5] },
     { time: 600, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+  ]);
+}
+
+export function playRagdollVictim(playerId) {
+  playPoseFrames(playerId, RAGDOLL_VICTIM_ANIMATION_MS, [
+    { time: 0, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+    { time: 60, TorsoNode: [0.45, 0.25, 0.35], HeadMesh: [-0.25, 0, 0.1], ArmRightMesh: [-1.7, 0, 0.65], ArmLeftMesh: [1.4, 0, -0.7], LegRightMesh: [1.1, 0, 0.25], LegLeftMesh: [-0.8, 0, -0.25] },
+    { time: 180, TorsoNode: [0.9, 0.5, 0.7], HeadMesh: [-0.55, 0.15, 0.2], ArmRightMesh: [-2.2, 0.2, 0.9], ArmLeftMesh: [1.8, -0.15, -0.9], LegRightMesh: [1.5, 0.1, 0.35], LegLeftMesh: [-1.3, -0.1, -0.35] },
+    { time: 350, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
   ]);
 }
