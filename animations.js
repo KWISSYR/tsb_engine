@@ -25,29 +25,117 @@ const PARTS = [
  * milliseconds and radians, then converted to the official timeFraction and
  * rotation.point node-timeline format here.
  */
-function playPoseFrames(entityId, durationMs, frames) {
-  const nodeAnimations = {};
+let useCompactAnimations = false;
+
+function createNodeTimeline(partName, durationMs, frames, frameIndexes) {
+  const timeline = [];
+  let lastRotation = null;
+  let lastPosition = null;
+  for (let i = 0; i < frameIndexes.length; i++) {
+    const frame = frames[frameIndexes[i]];
+    const rotation = frame[partName];
+    const position = frame.positions && frame.positions[partName];
+    const sameRotation = lastRotation && rotation[0] === lastRotation[0] &&
+      rotation[1] === lastRotation[1] && rotation[2] === lastRotation[2];
+    const samePosition = (!position && !lastPosition) || (position && lastPosition &&
+      position[0] === lastPosition[0] && position[1] === lastPosition[1] && position[2] === lastPosition[2]);
+    const isLast = i === frameIndexes.length - 1;
+    if (i > 0 && !isLast && sameRotation && samePosition) continue;
+
+    const keyframe = {
+      timeFraction: frame.time / durationMs,
+      rotation: { point: rotation },
+    };
+    if (position) keyframe.position = { point: position };
+    timeline.push(keyframe);
+    lastRotation = rotation;
+    lastPosition = position || null;
+  }
+  return { timeline: timeline };
+}
+
+function getMovingParts(frames) {
+  const active = [];
   for (let partIndex = 0; partIndex < PARTS.length; partIndex++) {
     const partName = PARTS[partIndex];
-    const timeline = [];
+    let moves = false;
     for (let frameIndex = 0; frameIndex < frames.length; frameIndex++) {
-      const frame = frames[frameIndex];
-      const keyframe = {
-        timeFraction: frame.time / durationMs,
-        rotation: { point: frame[partName] },
-      };
-      if (frame.positions && frame.positions[partName]) {
-        keyframe.position = { point: frame.positions[partName] };
+      const rotation = frames[frameIndex][partName];
+      const position = frames[frameIndex].positions && frames[frameIndex].positions[partName];
+      if ((rotation && (rotation[0] !== 0 || rotation[1] !== 0 || rotation[2] !== 0)) || position) {
+        moves = true;
+        break;
       }
-      timeline.push(keyframe);
     }
-    nodeAnimations[partName] = { timeline: timeline };
+    if (moves) active.push(partName);
   }
-  api.animateEntity(entityId, {
-    animationDurationMs: durationMs,
-    loop: false,
-    nodeAnimations: nodeAnimations,
-  }, 0, 1);
+  return active.length ? active : ["TorsoNode"];
+}
+
+function buildSchema(durationMs, frames, partNames, frameIndexes) {
+  const nodeAnimations = {};
+  for (let i = 0; i < partNames.length; i++) {
+    nodeAnimations[partNames[i]] = createNodeTimeline(
+      partNames[i], durationMs, frames, frameIndexes,
+    );
+  }
+  return { animationDurationMs: durationMs, loop: false, nodeAnimations: nodeAnimations };
+}
+
+function compactParts(frames) {
+  let leadPart = "ArmRightMesh";
+  let largestMotion = -1;
+  for (let i = 0; i < PARTS.length; i++) {
+    const partName = PARTS[i];
+    if (partName === "TorsoNode" || partName === "HeadMesh") continue;
+    let motion = 0;
+    for (let frameIndex = 0; frameIndex < frames.length; frameIndex++) {
+      const rotation = frames[frameIndex][partName];
+      if (rotation) motion += Math.abs(rotation[0]) + Math.abs(rotation[1]) + Math.abs(rotation[2]);
+    }
+    if (motion > largestMotion) {
+      largestMotion = motion;
+      leadPart = partName;
+    }
+  }
+  return ["TorsoNode", leadPart];
+}
+
+function peakFrameIndex(frames, partNames) {
+  let peakIndex = 1;
+  let peakMotion = -1;
+  for (let frameIndex = 1; frameIndex < frames.length - 1; frameIndex++) {
+    let motion = 0;
+    for (let partIndex = 0; partIndex < partNames.length; partIndex++) {
+      const rotation = frames[frameIndex][partNames[partIndex]];
+      if (rotation) motion += Math.abs(rotation[0]) + Math.abs(rotation[1]) + Math.abs(rotation[2]);
+    }
+    if (motion > peakMotion) {
+      peakMotion = motion;
+      peakIndex = frameIndex;
+    }
+  }
+  return peakIndex;
+}
+
+function playPoseFrames(entityId, durationMs, frames) {
+  const frameIndexes = [];
+  for (let i = 0; i < frames.length; i++) frameIndexes.push(i);
+  const partNames = useCompactAnimations ? compactParts(frames) : getMovingParts(frames);
+  try {
+    api.animateEntity(entityId, buildSchema(durationMs, frames, partNames, frameIndexes), 0, 1);
+  } catch (_error) {
+    // Large six-node clips can exceed World Code's animation argument budget.
+    // Switch once to a compact torso + lead-limb version to keep combat live.
+    useCompactAnimations = true;
+    const compactPartNames = compactParts(frames);
+    const compactIndexes = [0, peakFrameIndex(frames, compactPartNames), frames.length - 1];
+    try {
+      api.animateEntity(entityId, buildSchema(durationMs, frames, compactPartNames, compactIndexes), 0, 1);
+    } catch (_fallbackError) {
+      // Animation is cosmetic; never let a client payload failure cancel a hit.
+    }
+  }
 }
 
 export function playM1Combo(playerId, step) {
