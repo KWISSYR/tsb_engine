@@ -13,6 +13,8 @@ import {
   DASH_CROUCH_TAP_WINDOW_MS,
   DASH_MIN_HORIZONTAL_SPEED,
   DASH_SPEED_SPIKE,
+  FRONTAL_BLOCK_DOT_THRESHOLD,
+  PARRY_WINDOW_MS,
 } from "./config.js";
 import { playM1Combo, playDownslam, playUppercut } from "./animations.js";
 import {
@@ -22,13 +24,13 @@ import {
   notePlayerGroundContact,
   tickPhysics,
   tryEvasive,
+  applyCounterStun,
 } from "./physics.js";
 import {
   getCombatState,
   markJumpInput,
   removeCombatState,
 } from "./combat-state.js";
-import { resolveDefense, updateDefenseInput } from "./defense.js";
 import { tryDirectionalDash, updateDashMotion } from "./dash.js";
 import { tickEnvironment } from "./environment.js";
 
@@ -68,6 +70,56 @@ function isGrounded(playerId) {
   }
 }
 
+function updateDefenseInput(playerId, now) {
+  const state = getCombatState(playerId);
+  let crouching = false;
+  try {
+    crouching = !!api.isPlayerCrouching(playerId);
+  } catch (_error) {
+    crouching = false;
+  }
+  if (crouching && !state.wasCrouching) {
+    state.blockStartedAt = now;
+    if (state.hitstunUntil <= now && state.ragdollUntil <= now) {
+      state.parryUntil = now + PARRY_WINDOW_MS;
+    }
+  }
+  state.isBlocking = crouching && state.hitstunUntil <= now && state.ragdollUntil <= now;
+  state.wasCrouching = crouching;
+}
+
+function getFrontalDot(attackerId, defenderId) {
+  try {
+    const attackerPos = api.getPosition(attackerId);
+    const defenderPos = api.getPosition(defenderId);
+    const facing = api.getPlayerFacingInfo(defenderId);
+    if (!attackerPos || !defenderPos || !facing || !facing.dir) return -1;
+    const dx = attackerPos[0] - defenderPos[0];
+    const dz = attackerPos[2] - defenderPos[2];
+    const distance = Math.sqrt(dx * dx + dz * dz);
+    const fx = facing.dir[0];
+    const fz = facing.dir[2];
+    const facingLength = Math.sqrt(fx * fx + fz * fz);
+    if (distance < 0.0001 || facingLength < 0.0001) return -1;
+    return (dx * fx + dz * fz) / (distance * facingLength);
+  } catch (_error) {
+    return -1;
+  }
+}
+
+function resolveDefense(attackerId, defenderId, moveType, now) {
+  const defender = getCombatState(defenderId);
+  if (moveType === "m4" || moveType === "uppercut" || moveType === "downslam" || moveType === "shove") return null;
+  if (!defender.isBlocking && now > defender.parryUntil) return null;
+  if (getFrontalDot(attackerId, defenderId) < FRONTAL_BLOCK_DOT_THRESHOLD) return null;
+  if (now <= defender.parryUntil) {
+    applyCounterStun(attackerId, defenderId, now);
+    defender.parryUntil = 0;
+    return "parry";
+  }
+  return defender.isBlocking ? "block" : null;
+}
+
 function recordAttack(state, moveType, step, now, targetId) {
   state.lastAttackAt = now;
   state.lastHitTime = now;
@@ -90,11 +142,13 @@ export function triggerAttack(attackerId, targetId = null) {
   if (state.lastHitTime && now - state.lastHitTime > COMBO_RESET_MS) state.comboCount = 1;
 
   const step = state.comboCount;
-  const velocity = readVelocity(attackerId);
-  const grounded = isGrounded(attackerId);
   const jumpBuffered = now <= state.jumpHeldUntil;
-  const falling = velocity[1] < FALLING_Y_VELOCITY_THRESHOLD;
-  const rising = velocity[1] > RISING_Y_VELOCITY_THRESHOLD;
+  // Steps 1-3 never use aerial branching; avoid position/velocity API calls on
+  // ordinary swings and query support blocks only for a falling jump-buffered M4.
+  const velocity = step === 4 ? readVelocity(attackerId) : [0, 0, 0];
+  const falling = step === 4 && velocity[1] < FALLING_Y_VELOCITY_THRESHOLD;
+  const rising = step === 4 && velocity[1] > RISING_Y_VELOCITY_THRESHOLD;
+  const grounded = falling && jumpBuffered ? isGrounded(attackerId) : true;
   let moveType;
 
   // The TSB-style ender variants are tied to the fourth M1: jump+falling makes
