@@ -1,57 +1,48 @@
 import {
   M1_ANIMATION_MS,
+  M2_ANIMATION_MS,
+  M3_ANIMATION_MS,
+  M4_ANIMATION_MS,
   DOWNSLAM_ANIMATION_MS,
   UPPERCUT_ANIMATION_MS,
   FRONT_DASH_ANIMATION_MS,
-  M1_TORSO_TWIST,
-  M1_ARM_SWING,
-  M2_TORSO_TWIST,
-  M2_ARM_PUNCH,
-  M3_TORSO_LEAN_BACK,
-  M3_RIGHT_KICK,
-  M4_TORSO_PITCH,
-  M4_ARM_SLAM,
-  DOWNSLAM_TORSO_PITCH,
-  DOWNSLAM_ARM_RAISE,
-  DOWNSLAM_ARM_SLAM,
-  UPPERCUT_TORSO_TILT,
-  UPPERCUT_ARM_LOW,
-  UPPERCUT_ARM_HIGH,
-  DASH_TORSO_PITCH,
-  DASH_ARM_SWEEP,
-  DOWNSLAM_KNOCKBACK_X,
-  DOWNSLAM_KNOCKBACK_Y,
-  DOWNSLAM_KNOCKBACK_Z,
-  UPPERCUT_KNOCKBACK_X,
-  UPPERCUT_KNOCKBACK_Y,
-  UPPERCUT_KNOCKBACK_Z,
+  CRATERED_VICTIM_ANIMATION_MS,
+  UPPERCUT_VICTIM_ANIMATION_MS,
+  RAGDOLL_VICTIM_ANIMATION_MS,
 } from "./config.js";
 
-const REST_ROTATION = [0, 0, 0];
-
+const PARTS = [
+  "TorsoNode",
+  "HeadMesh",
+  "ArmRightMesh",
+  "ArmLeftMesh",
+  "LegRightMesh",
+  "LegLeftMesh",
+];
 /*
- * Bloxd's documented API takes one entity animation schema, not a part name
- * and raw keyframes: api.animateEntity(entityId, animation, initialTimeFraction,
- * animationSpeed). This adapter keeps the requested, readable millisecond /
- * radians keyframes in move definitions and converts them to the official
- * nodeAnimations timeline format (timeFraction + rotation.point).
+ * Bloxd's documented signature is api.animateEntity(entityId, animationSchema,
+ * initialTimeFraction, animationSpeed). Every authored frame below is in
+ * milliseconds and radians, then converted to the official timeFraction and
+ * rotation.point node-timeline format here.
  */
-function playParts(entityId, durationMs, parts) {
+function playPoseFrames(entityId, durationMs, frames) {
   const nodeAnimations = {};
-
-  for (const partName in parts) {
-    const frames = parts[partName];
-    const timeline = frames.map(function (frame) {
-      const converted = {
+  for (let partIndex = 0; partIndex < PARTS.length; partIndex++) {
+    const partName = PARTS[partIndex];
+    const timeline = [];
+    for (let frameIndex = 0; frameIndex < frames.length; frameIndex++) {
+      const frame = frames[frameIndex];
+      const keyframe = {
         timeFraction: frame.time / durationMs,
-        rotation: { point: frame.rotation },
+        rotation: { point: frame[partName] },
       };
-      if (frame.position) converted.position = { point: frame.position };
-      return converted;
-    });
+      if (frame.positions && frame.positions[partName]) {
+        keyframe.position = { point: frame.positions[partName] };
+      }
+      timeline.push(keyframe);
+    }
     nodeAnimations[partName] = { timeline: timeline };
   }
-
   api.animateEntity(entityId, {
     animationDurationMs: durationMs,
     loop: false,
@@ -59,151 +50,101 @@ function playParts(entityId, durationMs, parts) {
   }, 0, 1);
 }
 
-function twoKeyframes(durationMs, middleTime, middleRotation) {
-  return [
-    { time: 0, rotation: REST_ROTATION },
-    { time: middleTime, rotation: middleRotation },
-    { time: durationMs, rotation: REST_ROTATION },
-  ];
-}
-
-/** Play one of the four ordered M1 combo swings. `step` must be 1 through 4. */
 export function playM1Combo(playerId, step) {
   if (step === 1) {
-    playParts(playerId, M1_ANIMATION_MS, {
-      TorsoNode: twoKeyframes(M1_ANIMATION_MS, 125, [0, M1_TORSO_TWIST, 0]),
-      ArmLeftMesh: [
-        { time: 0, rotation: REST_ROTATION },
-        { time: 105, rotation: [-0.28, 0, -M1_ARM_SWING] },
-        { time: 210, rotation: [-0.08, 0, 0.34] },
-        { time: M1_ANIMATION_MS, rotation: REST_ROTATION },
-      ],
-    });
+    playPoseFrames(playerId, M1_ANIMATION_MS, [
+      { time: 0, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+      { time: 60, TorsoNode: [0, -0.45, 0], HeadMesh: [0.08, -0.08, 0], ArmRightMesh: [-0.8, 0.3, 0.2], ArmLeftMesh: [0.4, 0, -0.2], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+      { time: 140, TorsoNode: [0.15, 0.65, 0], HeadMesh: [-0.08, 0.1, 0], ArmRightMesh: [0.5, 0, 0.2], ArmLeftMesh: [-1.75, -0.25, 0], LegRightMesh: [0.4, 0, 0], LegLeftMesh: [-0.5, 0, 0] },
+      { time: 320, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+    ]);
     return;
   }
 
   if (step === 2) {
-    playParts(playerId, M1_ANIMATION_MS, {
-      TorsoNode: twoKeyframes(M1_ANIMATION_MS, 125, [0, M2_TORSO_TWIST, 0]),
-      ArmRightMesh: [
-        { time: 0, rotation: REST_ROTATION },
-        { time: 100, rotation: [-0.22, 0, 0.42] },
-        { time: 205, rotation: [M2_ARM_PUNCH, 0, 0] },
-        { time: M1_ANIMATION_MS, rotation: REST_ROTATION },
-      ],
-    });
+    playPoseFrames(playerId, M2_ANIMATION_MS, [
+      { time: 0, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+      { time: 60, TorsoNode: [0, 0.5, 0], HeadMesh: [0.08, 0.08, 0], ArmRightMesh: [0.5, 0, 0.2], ArmLeftMesh: [-0.8, -0.3, -0.2], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+      { time: 140, TorsoNode: [0.15, -0.7, 0], HeadMesh: [-0.08, -0.1, 0], ArmRightMesh: [-1.85, 0.25, 0], ArmLeftMesh: [0.6, 0, -0.25], LegRightMesh: [-0.55, 0, 0], LegLeftMesh: [0.45, 0, 0] },
+      { time: 320, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+    ]);
     return;
   }
 
   if (step === 3) {
-    playParts(playerId, M1_ANIMATION_MS + 80, {
-      TorsoNode: twoKeyframes(M1_ANIMATION_MS + 80, 145, [M3_TORSO_LEAN_BACK, 0, 0]),
-      LegRightMesh: [
-        { time: 0, rotation: REST_ROTATION },
-        { time: 125, rotation: [0.18, 0, 0] },
-        { time: 250, rotation: [M3_RIGHT_KICK, 0, 0] },
-        { time: M1_ANIMATION_MS + 80, rotation: REST_ROTATION },
-      ],
-    });
+    playPoseFrames(playerId, M3_ANIMATION_MS, [
+      { time: 0, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+      { time: 70, TorsoNode: [-0.45, 0.6, -0.25], HeadMesh: [-0.1, -0.12, 0.08], ArmRightMesh: [-0.2, 0, 0.2], ArmLeftMesh: [0.1, 0, -0.2], LegRightMesh: [0.2, 0, 0], LegLeftMesh: [-0.7, 0, -0.3] },
+      { time: 160, TorsoNode: [0.25, 1.05, -0.35], HeadMesh: [0.1, 0.16, -0.08], ArmRightMesh: [-0.6, 0, 0.6], ArmLeftMesh: [0.5, 0, -0.8], LegRightMesh: [-0.1, 0, 0], LegLeftMesh: [-1.95, 0.35, -0.4] },
+      { time: 240, TorsoNode: [0.08, 0.4, -0.12], HeadMesh: [0, 0.08, 0], ArmRightMesh: [-0.25, 0, 0.3], ArmLeftMesh: [0.2, 0, -0.35], LegRightMesh: [0.15, 0, 0], LegLeftMesh: [-0.75, 0.1, -0.15] },
+      { time: 360, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+    ]);
     return;
   }
 
   if (step === 4) {
-    playParts(playerId, M1_ANIMATION_MS + 180, {
-      TorsoNode: twoKeyframes(M1_ANIMATION_MS + 180, 155, [M4_TORSO_PITCH, 0, 0]),
-      ArmRightMesh: [
-        { time: 0, rotation: REST_ROTATION },
-        { time: 145, rotation: [-1.45, 0, 0.16] },
-        { time: 270, rotation: [M4_ARM_SLAM, 0, 0.08] },
-        { time: M1_ANIMATION_MS + 180, rotation: REST_ROTATION },
-      ],
-      ArmLeftMesh: [
-        { time: 0, rotation: REST_ROTATION },
-        { time: 145, rotation: [-1.45, 0, -0.16] },
-        { time: 270, rotation: [M4_ARM_SLAM, 0, -0.08] },
-        { time: M1_ANIMATION_MS + 180, rotation: REST_ROTATION },
-      ],
-    });
+    playPoseFrames(playerId, M4_ANIMATION_MS, [
+      { time: 0, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+      { time: 80, TorsoNode: [-0.35, 0.85, 0], HeadMesh: [-0.12, 0.1, 0], ArmRightMesh: [-2.6, 0, 0.35], ArmLeftMesh: [-0.9, -0.3, 0], LegRightMesh: [0.12, 0, 0], LegLeftMesh: [0, 0, 0] },
+      { time: 170, TorsoNode: [0.65, -0.85, 0], HeadMesh: [0.16, -0.1, 0], ArmRightMesh: [-0.75, 0.45, -0.3], ArmLeftMesh: [0.9, 0, -0.4], LegRightMesh: [-0.75, 0, 0], LegLeftMesh: [0.75, 0, 0] },
+      { time: 280, TorsoNode: [0.55, -0.72, 0], HeadMesh: [0.14, -0.1, 0], ArmRightMesh: [-0.68, 0.4, -0.28], ArmLeftMesh: [0.82, 0, -0.36], LegRightMesh: [-0.68, 0, 0], LegLeftMesh: [0.68, 0, 0] },
+      { time: 450, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+    ]);
   }
 }
 
-/** Heavy overhead double-axe-handle hit with a downward victim impulse. */
-export function playDownslam(attackerId, targetId) {
-  playParts(attackerId, DOWNSLAM_ANIMATION_MS, {
-    TorsoNode: [
-      { time: 0, rotation: REST_ROTATION },
-      { time: 205, rotation: [-0.34, 0, 0] },
-      { time: 390, rotation: [DOWNSLAM_TORSO_PITCH, 0, 0] },
-      { time: DOWNSLAM_ANIMATION_MS, rotation: REST_ROTATION },
-    ],
-    ArmRightMesh: [
-      { time: 0, rotation: REST_ROTATION },
-      { time: 180, rotation: [DOWNSLAM_ARM_RAISE, 0, 0.12] },
-      { time: 370, rotation: [DOWNSLAM_ARM_SLAM, 0, 0.08] },
-      { time: DOWNSLAM_ANIMATION_MS, rotation: REST_ROTATION },
-    ],
-    ArmLeftMesh: [
-      { time: 0, rotation: REST_ROTATION },
-      { time: 180, rotation: [DOWNSLAM_ARM_RAISE, 0, -0.12] },
-      { time: 370, rotation: [DOWNSLAM_ARM_SLAM, 0, -0.08] },
-      { time: DOWNSLAM_ANIMATION_MS, rotation: REST_ROTATION },
-    ],
-  });
-
-  api.applyImpulse(
-    targetId,
-    DOWNSLAM_KNOCKBACK_X,
-    DOWNSLAM_KNOCKBACK_Y,
-    DOWNSLAM_KNOCKBACK_Z,
-  );
+export function playDownslam(attackerId) {
+  playPoseFrames(attackerId, DOWNSLAM_ANIMATION_MS, [
+    { time: 0, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+    { time: 80, TorsoNode: [-0.45, 0, 0], HeadMesh: [-0.18, 0, 0], ArmRightMesh: [-2.85, 0, 0], ArmLeftMesh: [-2.85, 0, 0], LegRightMesh: [-0.2, 0, 0], LegLeftMesh: [-0.2, 0, 0] },
+    { time: 160, TorsoNode: [0.95, 0, 0], HeadMesh: [0.18, 0, 0], ArmRightMesh: [-0.55, 0, 0], ArmLeftMesh: [-0.55, 0, 0], LegRightMesh: [-0.6, 0, 0], LegLeftMesh: [-0.6, 0, 0] },
+    { time: 300, TorsoNode: [0.82, 0, 0], HeadMesh: [0.15, 0, 0], ArmRightMesh: [-0.48, 0, 0], ArmLeftMesh: [-0.48, 0, 0], LegRightMesh: [-0.6, 0, 0], LegLeftMesh: [-0.6, 0, 0] },
+    { time: 500, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+  ]);
 }
 
-/** Rising uppercut sweep with an upward victim impulse. */
-export function playUppercut(attackerId, targetId) {
-  playParts(attackerId, UPPERCUT_ANIMATION_MS, {
-    TorsoNode: [
-      { time: 0, rotation: REST_ROTATION },
-      { time: 150, rotation: [0.16, 0, 0] },
-      { time: 315, rotation: [UPPERCUT_TORSO_TILT, 0, 0] },
-      { time: UPPERCUT_ANIMATION_MS, rotation: REST_ROTATION },
-    ],
-    ArmRightMesh: [
-      { time: 0, rotation: REST_ROTATION },
-      { time: 130, rotation: [UPPERCUT_ARM_LOW, 0, 0.12] },
-      { time: 285, rotation: [UPPERCUT_ARM_HIGH, 0, 0] },
-      { time: UPPERCUT_ANIMATION_MS, rotation: REST_ROTATION },
-    ],
-  });
-
-  api.applyImpulse(
-    targetId,
-    UPPERCUT_KNOCKBACK_X,
-    UPPERCUT_KNOCKBACK_Y,
-    UPPERCUT_KNOCKBACK_Z,
-  );
+export function playUppercut(attackerId) {
+  playPoseFrames(attackerId, UPPERCUT_ANIMATION_MS, [
+    { time: 0, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+    { time: 60, TorsoNode: [0.4, 0.55, 0], HeadMesh: [0.12, 0.08, 0], ArmRightMesh: [1.2, 0, -0.2], ArmLeftMesh: [0.1, 0, -0.15], LegRightMesh: [0.2, 0, 0], LegLeftMesh: [0.1, 0, 0] },
+    { time: 150, TorsoNode: [-0.4, -0.75, 0], HeadMesh: [-0.18, -0.1, 0], ArmRightMesh: [-2.95, 0, -0.2], ArmLeftMesh: [-0.2, 0, -0.15], LegRightMesh: [-1.15, 0, 0], LegLeftMesh: [0.1, 0, 0] },
+    { time: 280, TorsoNode: [-0.32, -0.6, 0], HeadMesh: [-0.14, -0.08, 0], ArmRightMesh: [-2.4, 0, -0.18], ArmLeftMesh: [-0.16, 0, -0.12], LegRightMesh: [-0.9, 0, 0], LegLeftMesh: [0.08, 0, 0] },
+    { time: 450, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+  ]);
 }
 
-/** Short forward lunge pose, used by the tick-driven horizontal dash detector. */
 export function playFrontDash(playerId) {
-  const holdTime = 125;
-  playParts(playerId, FRONT_DASH_ANIMATION_MS, {
-    TorsoNode: [
-      { time: 0, rotation: REST_ROTATION },
-      { time: 80, rotation: [DASH_TORSO_PITCH, 0, 0] },
-      { time: holdTime, rotation: [DASH_TORSO_PITCH, 0, 0] },
-      { time: FRONT_DASH_ANIMATION_MS, rotation: REST_ROTATION },
-    ],
-    ArmRightMesh: [
-      { time: 0, rotation: REST_ROTATION },
-      { time: 80, rotation: [0.22, 0, DASH_ARM_SWEEP] },
-      { time: holdTime, rotation: [0.22, 0, DASH_ARM_SWEEP] },
-      { time: FRONT_DASH_ANIMATION_MS, rotation: REST_ROTATION },
-    ],
-    ArmLeftMesh: [
-      { time: 0, rotation: REST_ROTATION },
-      { time: 80, rotation: [0.22, 0, -DASH_ARM_SWEEP] },
-      { time: holdTime, rotation: [0.22, 0, -DASH_ARM_SWEEP] },
-      { time: FRONT_DASH_ANIMATION_MS, rotation: REST_ROTATION },
-    ],
-  });
+  playPoseFrames(playerId, FRONT_DASH_ANIMATION_MS, [
+    { time: 0, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+    { time: 50, TorsoNode: [0.85, 0, 0], HeadMesh: [-0.65, 0, 0], ArmRightMesh: [1.3, 0, 0.25], ArmLeftMesh: [1.3, 0, -0.25], LegRightMesh: [0.25, 0, 0], LegLeftMesh: [0.9, 0, 0] },
+    { time: 220, TorsoNode: [0.82, 0, 0], HeadMesh: [-0.62, 0, 0], ArmRightMesh: [1.25, 0, 0.24], ArmLeftMesh: [1.25, 0, -0.24], LegRightMesh: [0.22, 0, 0], LegLeftMesh: [0.86, 0, 0] },
+    { time: 350, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+  ]);
+}
+
+export function playCrateredVictim(playerId) {
+  playPoseFrames(playerId, CRATERED_VICTIM_ANIMATION_MS, [
+    { time: 0, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0], positions: { TorsoNode: [0, 0, 0] } },
+    { time: 100, TorsoNode: [1.45, 0, 0], HeadMesh: [0.35, 0, 0], ArmRightMesh: [0.15, 0, 1.2], ArmLeftMesh: [0.15, 0, -1.2], LegRightMesh: [-0.35, 0, 0.2], LegLeftMesh: [-0.35, 0, -0.2], positions: { TorsoNode: [0, -0.45, 0] } },
+    { time: 1050, TorsoNode: [1.45, 0, 0], HeadMesh: [0.35, 0, 0], ArmRightMesh: [0.15, 0, 1.2], ArmLeftMesh: [0.15, 0, -1.2], LegRightMesh: [-0.35, 0, 0.2], LegLeftMesh: [-0.35, 0, -0.2], positions: { TorsoNode: [0, -0.45, 0] } },
+    { time: 1200, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0], positions: { TorsoNode: [0, 0, 0] } },
+  ]);
+}
+
+export function playUppercutVictim(playerId) {
+  playPoseFrames(playerId, UPPERCUT_VICTIM_ANIMATION_MS, [
+    { time: 0, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+    { time: 100, TorsoNode: [0.55, 0.2, 0.3], HeadMesh: [-0.4, 0, 0], ArmRightMesh: [-1.7, 0, 0.4], ArmLeftMesh: [1.2, 0, -0.5], LegRightMesh: [1.4, 0, 0.3], LegLeftMesh: [-1.1, 0, -0.3] },
+    { time: 350, TorsoNode: [1.1, 0.6, 0.8], HeadMesh: [-0.75, 0.2, 0.2], ArmRightMesh: [-2.3, 0.2, 0.7], ArmLeftMesh: [1.7, -0.1, -0.8], LegRightMesh: [1.9, 0, 0.5], LegLeftMesh: [-1.6, 0, -0.5] },
+    { time: 600, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+  ]);
+}
+
+export function playRagdollVictim(playerId) {
+  playPoseFrames(playerId, RAGDOLL_VICTIM_ANIMATION_MS, [
+    { time: 0, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+    { time: 60, TorsoNode: [0.45, 0.25, 0.35], HeadMesh: [-0.25, 0, 0.1], ArmRightMesh: [-1.7, 0, 0.65], ArmLeftMesh: [1.4, 0, -0.7], LegRightMesh: [1.1, 0, 0.25], LegLeftMesh: [-0.8, 0, -0.25] },
+    { time: 180, TorsoNode: [0.9, 0.5, 0.7], HeadMesh: [-0.55, 0.15, 0.2], ArmRightMesh: [-2.2, 0.2, 0.9], ArmLeftMesh: [1.8, -0.15, -0.9], LegRightMesh: [1.5, 0.1, 0.35], LegLeftMesh: [-1.3, -0.1, -0.35] },
+    { time: 350, TorsoNode: [0, 0, 0], HeadMesh: [0, 0, 0], ArmRightMesh: [0, 0, 0], ArmLeftMesh: [0, 0, 0], LegRightMesh: [0, 0, 0], LegLeftMesh: [0, 0, 0] },
+  ]);
 }

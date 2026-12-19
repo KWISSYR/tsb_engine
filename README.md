@@ -1,33 +1,47 @@
-# Bloxd.io modular combat animation system
+# Modular Bloxd.io TSB-inspired combat engine
 
-This project is split into the three World Code tabs below:
+Use the World Code multi-file project with `index.js` as entry. Keep these
+relative imports and filenames intact:
 
-1. `config.js` — animation, combo, dash, angle, and impulse settings.
-2. `animations.js` — reusable move animations and victim impulses.
-3. `index.js` — combo state and the World Code callbacks.
+- `config.js` — tuned combat, dash, timer, and environment constants.
+- `animations.js` — explicit six-node combo, aerial, dash, and victim keyframes.
+- `combat-state.js` — per-player combo, hitstun, parry, ragdoll, dash, and recovery state.
+- `physics.js` — velocity/impulse work, hitstun, ragdoll, ground-pin, and evade recovery.
+- `defense.js` — crouch guard, frontal checks, and timed parry response.
+- `dash.js` — direction selection, cooldowns, cancel window, and curve updates.
+- `environment.js` — wall combo detection, bonus damage, debris, and optional voxel regeneration.
+- `index.js` — global World Code callbacks and attack orchestration.
 
-Create those files in the World's Code multi-file editor, keep their names and
-relative imports unchanged, and use `index.js` as the entry file. The files use
-only vanilla JavaScript and Bloxd's built-in `api` global.
+## Verified API use
 
-## API-reference compatibility
+Signatures were checked against Bloxd's [official API reference](https://github.com/Bloxdy/code-api/blob/main/API_REFERENCE.md),
+[callback reference](https://github.com/Bloxdy/code-api/blob/main/CALLBACKS.md),
+and [client options](https://github.com/Bloxdy/code-api/blob/main/CLIENT_OPTIONS.md).
 
-This follows Bloxd's official [`Bloxdy/code-api`](https://github.com/Bloxdy/code-api)
-reference and callbacks. Two requested call shapes are not in the current
-official reference, so the code adapts them rather than invoking unsupported
-signatures:
+- Timers use `api.now()` from the World Code tick clock; there are no JS timers.
+- Primary clicks use `onPlayerClick`; `onPlayerAttack` and
+  `onPlayerDamagingOtherPlayer` share the active-swing state to avoid duplicate
+  combo advancement. `onPlayerAltAction` is not used for M1 because it is the
+  repeating interact/right-click callback.
+- M1 hitstun uses the documented `speedMultiplier` client option and restores
+  the previous option value. Directional dashes temporarily adjust the
+  documented `airAccScale` and `groundFrictionScale` options, then restore them.
+- Ground contact uses the documented `getBlockCoordinatesPlayerStandingOn`
+  and `onBlockStand`; it does not depend on undocumented `api.isOnGround`.
+- Bloxd has no separate documented `groundAccScale`, sprint-state query,
+  `setWalkSpeedMultiplier`, or `onPlayerUseItem`. Sprint-like dash bursts are
+  inferred from velocity spikes. The Q action consumes the selected token with
+  `onPlayerDropItem` (default Q) and can also be triggered via
+  `onPlayerAltAction`.
+- `api.animateEntity` receives a full animation schema, initial time fraction,
+  and speed. `animations.js` maps the explicit millisecond/radian poses into
+  the official node timeline schema.
 
-- `api.animateEntity` takes an entity ID, a complete animation schema, an
-  initial time fraction, and an animation speed. It does not take a part name
-  and a keyframe list as separate arguments. `animations.js` converts its
-  millisecond / radians keyframes to the documented `nodeAnimations` timeline
-  schema, with a zero-rotation final keyframe for every animated part.
-- `api.isOnGround` is not listed in the current official API reference. The
-  downslam detector checks that the attacker is falling and uses
-  `api.isOnGround` only if the current runtime exposes it; otherwise falling
-  vertical velocity is used as the airborne signal. `api.getVelocity`,
-  `api.getPlayerIds`, and `api.applyImpulse` follow the documented signatures.
+Crouch guards within a 180-degree frontal arc; the first 220 ms after crouch
+begins is the parry window. Jump cancels a ragdoll after the 200 ms post-M1
+lockout if the evasive cooldown is ready. Four M1 clicks advance through the
+string; jump-buffered M4 becomes an uppercut, or a falling airborne M4 becomes
+a downslam, and M4/aerial enders apply the 1100 ms attack lockout on whiff too.
 
-The official damaging-player callback currently documents an optional seventh
-`damageInfo` argument; this implementation accepts it but only relies on the
-six arguments in the requested signature.
+The Dash [Q] token is a real Bloxd item in human hotbar slot 9 (API index 8);
+`DASH_ITEM_NAME` defaults to `"Diamond"` and can be changed to any valid item.
